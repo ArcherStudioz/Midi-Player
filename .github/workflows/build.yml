@@ -13,8 +13,19 @@ jobs:
       - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.7" }
-      - run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Build
+        shell: bash
         working-directory: ArcArcher
+        run: gradle assembleRelease --no-daemon --console=plain 2>&1 | tee ../build.log
+      - name: Show errors
+        if: failure()
+        run: |
+          echo '### Build errors' >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -E "^e: |What went wrong|Execution failed|error:" -A2 build.log | head -50 >> $GITHUB_STEP_SUMMARY || true
+          echo '--- last lines ---' >> $GITHUB_STEP_SUMMARY
+          tail -25 build.log >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: Arcdeoke-apk
