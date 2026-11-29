@@ -1,62 +1,21 @@
 name: Build APK
-
 on:
   push:
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      # Same as your old workflow: unzip any .zip that was uploaded
-      - name: Unzip project if present
-        run: |
-          for z in *.zip; do
-            [ -f "$z" ] && unzip -q -o "$z" || true
-          done
-
+      - run: for z in *.zip; do unzip -q -o "$z"; done
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      # Make sure Android SDK + licenses exist (needed on current runners)
-      - uses: android-actions/setup-android@v3
-
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses > /dev/null || true
-
+        with: { distribution: temurin, java-version: 17 }
+      - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-
-      # Auto-detect project folder (works for root upload OR Arcdeoke/ folder)
-      - name: Find project directory
-        id: proj
-        run: |
-          if [ -f "settings.gradle.kts" ]; then
-            echo "dir=." >> $GITHUB_OUTPUT
-          elif [ -f "Arcdeoke/settings.gradle.kts" ]; then
-            echo "dir=Arcdeoke" >> $GITHUB_OUTPUT
-          elif [ -f "ArcArcher/settings.gradle.kts" ]; then
-            echo "dir=ArcArcher" >> $GITHUB_OUTPUT
-          else
-            echo "ERROR: cannot find settings.gradle.kts" >&2
-            find . -maxdepth 3 -name "settings.gradle*" -o -name "build.gradle*" | head -30
-            exit 1
-          fi
-          echo "Project dir = ${{ steps.proj.outputs.dir }}"
-
-      - name: Build Release APK
-        run: gradle assembleRelease --no-daemon --stacktrace
-        working-directory: ${{ steps.proj.outputs.dir }}
-
+        with: { gradle-version: "8.7" }
+      - run: gradle assembleRelease --no-daemon --stacktrace
+        working-directory: ArcArcher
       - uses: actions/upload-artifact@v4
         with:
           name: Arcdeoke-apk
-          path: |
-            ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+          path: ArcArcher/app/build/outputs/apk/release/*.apk
