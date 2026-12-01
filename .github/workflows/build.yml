@@ -8,69 +8,67 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack project zip
+      - name: Unpack zip if the repo only has one
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           for z in *.zip; do
-            echo "Unpacking $z"
-            unzip -qo "$z"
+            echo "unzip $z"
+            unzip -q -o "$z"
           done
-          # If zip has ArcArcher/, use it; also accept flat layout
-          if [ -f ArcArcher/settings.gradle.kts ]; then
-            echo "Found ArcArcher/"
-          elif [ -f settings.gradle.kts ]; then
-            echo "Found project at root"
-          else
-            echo "Project not found"
-            find . -maxdepth 4 -name "settings.gradle.kts" -o -name "*.kt" | head -40
-            exit 1
-          fi
 
-      - name: Set project dir
+      - name: Find the Gradle project
         id: proj
         shell: bash
         run: |
-          if [ -f settings.gradle.kts ]; then echo "dir=." >> $GITHUB_OUTPUT
-          elif [ -f ArcArcher/settings.gradle.kts ]; then echo "dir=ArcArcher" >> $GITHUB_OUTPUT
-          else echo "dir=$(dirname $(find . -name settings.gradle.kts | head -1))" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          if [ -f settings.gradle.kts ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f ArcArcher/settings.gradle.kts ]; then
+            echo "dir=ArcArcher" >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not find settings.gradle.kts"
+            find . -maxdepth 3 -type f | head -80
+            exit 1
           fi
-          echo "Project: $(cat $GITHUB_OUTPUT)"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept licenses & install platform
+      - name: Install Android SDK
+        shell: bash
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" || true
-          yes | sdkmanager --licenses || true
+          set -euo pipefail
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          rm -rf "$SDK/cmdline-tools/latest"
+          unzip -q /tmp/cmdtools.zip -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
+            "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           DIR="${{ steps.proj.outputs.dir }}"
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$DIR/local.properties"
-          echo "sdk.dir=$ANDROID_HOME" >> "$DIR/local.properties"
-          cat "$DIR/local.properties"
+          printf 'sdk.dir=%s\n' "$SDK" > "$DIR/local.properties"
 
-      - name: Build APK
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build release APK
+        shell: bash
         working-directory: ${{ steps.proj.outputs.dir }}
-        run: |
-          chmod +x gradlew 2>/dev/null || true
-          if [ -f gradlew ]; then
-            ./gradlew assembleRelease --no-daemon --stacktrace --max-workers=2
-          else
-            gradle assembleRelease --no-daemon --stacktrace --max-workers=2
-          fi
-        env:
-          GRADLE_OPTS: -Xmx3g -Dorg.gradle.daemon=false
+        run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: Arcdeoke-apk
           path: |
-            **/app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/*.apk
+            ArcArcher/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
