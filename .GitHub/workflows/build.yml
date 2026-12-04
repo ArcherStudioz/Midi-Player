@@ -1,0 +1,96 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack zip if the repo only has one
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for z in *.zip; do
+            echo "unzip $z"
+            unzip -q -o "$z"
+          done
+
+      - name: Find the Gradle project
+        id: proj
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f settings.gradle.kts ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f ArcArcher/settings.gradle.kts ]; then
+            echo "dir=ArcArcher" >> "$GITHUB_OUTPUT"
+          elif [ -f Arcdeoke/settings.gradle.kts ]; then
+            echo "dir=Arcdeoke" >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not find settings.gradle.kts"
+            find . -maxdepth 4 -name "settings.gradle.kts" -o -name "build.gradle.kts" | head -40
+            exit 1
+          fi
+          echo "Using project dir: $(cat "$GITHUB_OUTPUT" | grep dir=)"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$HOME/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          rm -rf "$SDK/cmdline-tools/latest"
+          unzip -q /tmp/cmdtools.zip -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
+            "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          DIR="${{ steps.proj.outputs.dir }}"
+          printf 'sdk.dir=%s\n' "$SDK" > "$DIR/local.properties"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build release APK
+        shell: bash
+        working-directory: ${{ steps.proj.outputs.dir }}
+        env:
+          GRADLE_OPTS: -Xmx2g -Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process
+        run: |
+          set -euo pipefail
+          gradle assembleRelease --no-daemon --stacktrace --max-workers=2
+
+      - name: Locate APK
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.proj.outputs.dir }}"
+          APK=$(find "$DIR" -path "*/outputs/apk/release/*.apk" | head -1 || true)
+          if [ -z "$APK" ]; then
+            echo "No APK found"
+            find . -name "*.apk" | head -20
+            exit 1
+          fi
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "Found $APK"
+          mkdir -p out
+          cp "$APK" out/Arcdeoke-release.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arcdeoke-apk
+          path: out/Arcdeoke-release.apk
+          if-no-files-found: error
