@@ -12,18 +12,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unpack ArcArcher.zip if present
+      - name: Unpack zip if present
         run: |
-          if [ -f ArcArcher.zip ]; then
-            echo "Unpacking ArcArcher.zip..."
-            unzip -q -o ArcArcher.zip
-          elif [ -f ArcArcher-fixed.zip ]; then
-            echo "Unpacking ArcArcher-fixed.zip..."
-            unzip -q -o ArcArcher-fixed.zip
-          else
-            echo "No zip found, assuming project is already extracted"
-            ls -la
-          fi
+          set -e
+          for z in *.zip; do
+            if [ -f "$z" ]; then
+              echo "Unpacking $z"
+              unzip -q -o "$z"
+            fi
+          done
+          echo "=== After unpack ==="
+          ls -la
+          find . -name "settings.gradle.kts" | head -5
+          find . -name "*.jks" | head -5
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -40,16 +41,22 @@ jobs:
           gradle-version: "8.7"
 
       - name: Build release APK
-        working-directory: ArcArcher
         run: |
-          echo "=== Checking keystore ==="
-          ls -l app/arc-archer.jks || echo "WARNING: keystore missing!"
-          echo "=== Building ==="
+          set -e
+          if [ -d ArcArcher ]; then
+            cd ArcArcher
+          fi
+          echo "=== Building from $(pwd) ==="
+          ls -la
+          ls -la app/ || true
+          ls -la app/*.jks || echo "No jks found (will build unsigned)"
           gradle assembleRelease --no-daemon --stacktrace --max-workers=2
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Arcdeoke-apk
-          path: ArcArcher/app/build/outputs/apk/release/*.apk
+          path: |
+            ArcArcher/app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/*.apk
           if-no-files-found: error
